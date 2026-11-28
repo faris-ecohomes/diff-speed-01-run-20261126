@@ -184,12 +184,15 @@ function myersRuns(ai, bi, a0, b0, N, M) {
   let vsCap = 1 << 20;
   let D = -1;
 
+  // Views of just the middle, so the search indexes from zero.
+  const A = ai.subarray(a0, a0 + N);
+  const B = bi.subarray(b0, b0 + M);
+
   // Depth 0: the snake from the start.
   let x = 0;
-  let y = 0;
-  while (x < N && y < M && ai[a0 + x] === bi[b0 + y]) { x++; y++; }
+  while (x < N && x < M && A[x] === B[x]) x++;
   vs[0] = x + 1;
-  if (x >= N && y >= M) {
+  if (x >= N && x >= M) {
     D = 0;
   } else {
     for (let d = 1; D < 0 && d <= N + M; d++) {
@@ -204,33 +207,54 @@ function myersRuns(ai, bi, a0, b0, N, M) {
       }
       const base = d * d;
       const prevBase = (d - 1) * (d - 1);
-      // Running table indices: each steps by 2 as k does, so the loop body
-      // does no index arithmetic of its own.
-      let delIdx = prevBase - 2; // diagonal k - 1 at depth d - 1, for k = -d
-      let insIdx = prevBase; // diagonal k + 1 at depth d - 1, for k = -d
-      let curIdx = base; // diagonal k at depth d
-      for (let k = -d; k <= d; k += 2, delIdx += 2, insIdx += 2, curIdx += 2) {
-        // Predecessor diagonals k - 1 (deletion) and k + 1 (insertion) at
-        // depth d - 1; each exists only when k stays inside [-d, d].
-        const delStored = k > -d ? vs[delIdx] : 0;
-        const insStored = k < d ? vs[insIdx] : 0;
-        const delX = delStored - 1;
-        const insX = insStored - 1;
-        const canDel = delStored !== 0 && delX < N;
-        const canIns = insStored !== 0 && insX - 1 - k < M;
-        if (!canDel && !canIns) continue;
-        // The reference's tie-break, in consumed counts: the deletion's
-        // candidate reaches delX old lines, the insertion's insX - 1, and the
-        // deletion wins the tie.
-        const delScore = canDel ? delX : -2;
-        const insScore = canIns ? insX - 1 : -2;
-        let xx = delScore >= insScore ? delX + 1 : insX;
-        // The snake can run at most to min(N, M + k) old lines.
-        const xLim = N < M + k ? N : M + k;
-        const bBase = b0 - k;
-        while (xx < xLim && ai[a0 + xx] === bi[bBase + xx]) xx++;
-        vs[curIdx] = xx + 1;
-        if (xx >= N && xx - k >= M) { D = d; break; }
+      // Edge k = -d has only the insertion candidate; edge k = d only the
+      // deletion candidate. Interior diagonals have both in range, so their
+      // loop does no range checks of its own. (The step body is written out
+      // in full in each place rather than shared through a closure, so the
+      // hot loop stays a plain loop.)
+      {
+        const k = -d;
+        const insX = vs[prevBase] - 1;
+        if (insX >= 0 && insX - 1 - k < M) {
+          let xx = insX;
+          const xLim = N < M + k ? N : M + k;
+          while (xx < xLim && A[xx] === B[xx - k]) xx++;
+          vs[base] = xx + 1;
+          if (xx >= N && xx - k >= M) { D = d; }
+        }
+      }
+      if (D < 0) {
+        let delIdx = prevBase; // diagonal k - 1 at depth d - 1, for k = -d + 2
+        let insIdx = prevBase + 2; // diagonal k + 1 at depth d - 1
+        let curIdx = base + 2; // diagonal k at depth d
+        for (let k = -d + 2; k <= d - 2; k += 2, delIdx += 2, insIdx += 2, curIdx += 2) {
+          const delX = vs[delIdx] - 1;
+          const insX = vs[insIdx] - 1;
+          const canDel = delX >= 0 && delX < N;
+          const canIns = insX >= 0 && insX - 1 - k < M;
+          if (!canDel && !canIns) continue;
+          // The reference's tie-break, in consumed counts: the deletion's
+          // candidate reaches delX old lines, the insertion's insX - 1, and
+          // the deletion wins the tie.
+          const delScore = canDel ? delX : -2;
+          const insScore = canIns ? insX - 1 : -2;
+          let xx = delScore >= insScore ? delX + 1 : insX;
+          const xLim = N < M + k ? N : M + k;
+          while (xx < xLim && A[xx] === B[xx - k]) xx++;
+          vs[curIdx] = xx + 1;
+          if (xx >= N && xx - k >= M) { D = d; break; }
+        }
+      }
+      if (D < 0) {
+        const k = d;
+        const delX = vs[prevBase + 2 * d - 2] - 1;
+        if (delX >= 0 && delX < N) {
+          let xx = delX + 1;
+          const xLim = N < M + k ? N : M + k;
+          while (xx < xLim && A[xx] === B[xx - k]) xx++;
+          vs[base + 2 * d] = xx + 1;
+          if (xx >= N && xx - k >= M) D = d;
+        }
       }
     }
   }
@@ -243,7 +267,7 @@ function myersRuns(ai, bi, a0, b0, N, M) {
   // snake, recovered exactly rather than re-matched.
   const ops = [];
   x = N;
-  y = M;
+  let y = M;
   for (let d = D; d >= 1; d--) {
     const k = x - y;
     const prevBase = (d - 1) * (d - 1);
